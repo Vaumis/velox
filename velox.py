@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 APP = "VELOX"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 IS_WIN = os.name == "nt"
 SEP = os.sep
 
@@ -230,6 +230,7 @@ class Job:
     copy_dst: str        # destination folder given to the copy engine
     file_filter: str     # '' for folder jobs, file name for single-file jobs
     mirror: bool
+    include_folder: bool = False   # ON: copy the source folder itself inside Destination
 
     @property
     def src_parent_empty(self) -> bool:
@@ -244,8 +245,13 @@ def _same_name(a: str, b: str) -> bool:
     return os.path.normcase(a) == os.path.normcase(b)
 
 
-def resolve_job(source_text: str, dest_text: str, mirror: bool) -> Job:
-    """Turn user input into a fully resolved, validated job."""
+def resolve_job(source_text: str, dest_text: str, mirror: bool, include_folder: bool = False) -> Job:
+    """Turn user input into a fully resolved, validated job.
+
+    Folder sources:
+      include_folder=False -> Destination is the exact target folder and receives only the source contents.
+      include_folder=True  -> the source folder itself is placed inside Destination (Destination\\folder-name).
+    """
     src_raw = clean_path_input(source_text)
     dst_raw = clean_path_input(dest_text)
     if not src_raw:
@@ -263,17 +269,25 @@ def resolve_job(source_text: str, dest_text: str, mirror: bool) -> Job:
     if os.path.isdir(src):
         if is_root_path(src):
             raise VeloxError("Source cannot be a drive root. Pick a folder inside it.")
-        # Destination is ALWAYS the exact target folder (stable across reruns).
+        # Destination itself is always a folder, never a file.
         if os.path.exists(dst_in) and not os.path.isdir(dst_in):
             raise VeloxError("Destination exists and is a file: %s" % dst_in)
-        target = os.path.abspath(dst_in)
+        if is_root_path(dst_in) and not include_folder:
+            raise VeloxError("Destination cannot be a drive root.")
+        # Folder OFF -> Destination receives the source contents (exact target folder).
+        # Folder ON  -> Destination is the parent; the source folder itself lands inside it.
+        target = os.path.join(dst_in, _leaf(src)) if include_folder else dst_in
+        target = os.path.abspath(target)
         if is_root_path(target):
             raise VeloxError("Destination cannot be a drive root.")
-        if same_path(target, src) or is_within(target, src):
+        if same_path(target, src):
+            raise VeloxError("Destination resolves to the source folder itself. Pick its parent folder or turn Folder OFF.")
+        if is_within(target, src):
             raise VeloxError("Destination cannot be inside the source folder.")
         if is_within(src, target):
             raise VeloxError("Source cannot be inside the destination folder (recursion).")
-        return Job(kind="dir", src=src, dst=target, copy_src=src, copy_dst=target, file_filter="", mirror=mirror)
+        return Job(kind="dir", src=src, dst=target, copy_src=src, copy_dst=target, file_filter="",
+                   mirror=mirror, include_folder=bool(include_folder))
 
     # ---- single file source ----
     if not os.path.isfile(src):
@@ -1160,7 +1174,7 @@ def run_backup(source_text: str, dest_text: str, opts: dict, state: RunState) ->
     status = "ok"
     error = None
     try:
-        job = resolve_job(source_text, dest_text, opts["mirror"])
+        job = resolve_job(source_text, dest_text, opts["mirror"], opts.get("include_folder", False))
         os.makedirs(job.copy_dst, exist_ok=True)
         base_log = state_dir() / "logs" / time.strftime("%Y%m%d-%H%M%S")
         log_dir = base_log
@@ -1589,7 +1603,9 @@ C_OK = fg(42)          # green
 C_WARN = fg(214)       # amber
 C_ERR = fg(203)        # red
 C_PURPLE = fg(141)     # SHA-256 accent
-BG_TEAL = "\x1b[48;5;23m"   # primary-action pill
+BG_TEAL = "\x1b[48;5;23m"   # primary-action pill / selected row
+BG_PILL = "\x1b[48;5;236m"  # quiet badge background
+LAYOUT_MAX = 112            # widest content column; wider terminals get calm margins
 
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 SPIN_ASCII = "|/-\\"
@@ -1677,13 +1693,49 @@ def blank_row(width):
     return " " * width
 
 
+def layout_column(width):
+    """Centered, width-capped work column: (left_padding, column_width)."""
+    col = max(1, min(width, LAYOUT_MAX))
+    return (width - col) // 2, col
+
+
+def place_row(row, width, left):
+    """Place one already-rendered column row on a full-width canvas row."""
+    left = max(0, min(left, width))
+    right = max(0, width - left - ansi_len(row))
+    return (" " * left) + row + (" " * right)
+
+
+def rule_row(width, color=None):
+    """Quiet hairline that spans the work column."""
+    color = color or C_BORDER
+    return row_render([(" ", ""), ("─" * max(1, width - 2), color), (" ", "")], width)
+
+
+def footer_stack(width, height, hint_row):
+    """Hairline + contextual key hints; compact heights skip the hairline."""
+    if height < 18:
+        return [hint_row]
+    return [rule_row(width, C_BORDER), hint_row]
+
+
+def screen_header(width, height, subtitle, engine_name):
+    """Top breathing room + masthead + gap; compact heights keep only the brand row."""
+    head = render_header(width, subtitle, None, engine_name)
+    if height < 18:
+        return head[:1]
+    if height >= 20:
+        return [blank_row(width)] + head + [blank_row(width)]
+    return head + [blank_row(width)]
+
+
 def hint_spans(pairs):
     """Render [(key, description), ...] as a compact one-line key hint."""
     spans = [("  ", "")]
     for i, (key, desc) in enumerate(pairs):
         if i:
             spans.append(("  ·  ", C_DIM))
-        spans.append((key, C_ACCENT + BOLD))
+        spans.append((key, (C_ACCENT if i == 0 else C_TEAL) + BOLD))
         if desc:
             spans.append((" " + desc, C_MUTED))
     return spans
@@ -1818,26 +1870,25 @@ def clamp_ratio(done, total, cap=0.999):
 
 
 def render_header(width, subtitle="", opts=None, engine_name=""):
-    """Two-line masthead: brand + page context on the left, engine on the right, quiet rule below."""
-    left = [("  ", ""), ("▌", C_ACCENT), (" VELOX", C_TEXT + BOLD)]
-    if subtitle:
-        left.append(("   " + subtitle, C_MUTED))
+    """Masthead: accent bar + brand + quiet tagline, engine pill on the right, hairline rule below."""
+    brand = [(" ", ""), ("▌", C_ACCENT + BOLD), (" VELOX", C_TEXT + BOLD)]
     right = []
     if engine_name:
-        right = [("engine ", C_DIM), (engine_name, C_MUTED), ("  ", "")]
-    lw = sum(len(t) for t, _ in left)
+        right = [(" ● ", BG_PILL + C_ACCENT + BOLD), (engine_name + " ", BG_PILL + C_TEXT), (" ", "")]
     rw = sum(len(t) for t, _ in right)
-    gap = width - lw - rw
-    if gap < 2 and subtitle:
-        keep = max(3, width - 16 - rw - 4)
-        left = left[:3] + [("   " + trunc(subtitle, keep), C_MUTED)]
-        lw = sum(len(t) for t, _ in left)
-        gap = width - lw - rw
-    if gap < 1:
+    left = list(brand)
+    sub = subtitle or ""
+    if sub:
+        room = width - 8 - 5 - rw - 2
+        if room >= 4:
+            left += [("  │  ", C_BORDER), (trunc(sub, room), C_MUTED)]
+    lw = sum(len(t) for t, _ in left)
+    if rw and lw + rw > width:
         right = []
-        gap = max(0, width - lw)
+        rw = 0
+    gap = max(0, width - lw - rw)
     line1 = row_render(left + [(" " * gap, "")] + right, width)
-    line2 = row_render([("  ", ""), ("─" * max(1, width - 4), C_BORDER), ("  ", "")], width)
+    line2 = rule_row(width, C_BORDER)
     return [line1, line2]
 
 
@@ -1908,8 +1959,8 @@ def complete_path(text: str) -> str:
 #  Application (queue builder + simultaneous multi-job dashboard)
 # ============================================================================
 
-FOCUS_SRC, FOCUS_DST, FOCUS_MIRROR, FOCUS_DEEP, FOCUS_THREADS = range(5)
-QUEUE_BASE = 5
+FOCUS_SRC, FOCUS_DST, FOCUS_MIRROR, FOCUS_DEEP, FOCUS_THREADS, FOCUS_FOLDER = range(6)
+QUEUE_BASE = 6
 
 STATUS_COLORS = {"ok": C_OK, "uptodate": C_ACCENT, "cancelled": C_WARN, "failed": C_ERR}
 STATUS_ICONS = {"ok": "✔", "uptodate": "≡", "cancelled": "■", "failed": "✖"}
@@ -1950,6 +2001,7 @@ class App:
             "mirror": False,
             "deep": True,
             "threads": min(16, max(4, os.cpu_count() or 8)),
+            "include_folder": False,
         }
         self.queue = []               # specs waiting to start
         self.last_batch = []          # specs of the batch currently shown / last run
@@ -1966,7 +2018,8 @@ class App:
     # ---- generic helpers -------------------------------------------------
     def opt_snapshot(self):
         return {"mirror": bool(self.opts["mirror"]), "deep": bool(self.opts["deep"]),
-                "threads": int(self.opts["threads"])}
+                "threads": int(self.opts["threads"]),
+                "include_folder": bool(self.opts.get("include_folder", False))}
 
     @staticmethod
     def engine_label():
@@ -1976,7 +2029,7 @@ class App:
         return QUEUE_BASE + len(self.queue)
 
     def focus_count(self):
-        return 6 + len(self.queue)
+        return 7 + len(self.queue)
 
     def focus_queue_idx(self):
         if QUEUE_BASE <= self.focus < self.start_index():
@@ -2057,7 +2110,7 @@ class App:
             self.focus = FOCUS_DST
             return False
         try:
-            job = resolve_job(src_text, dst_text, self.opts["mirror"])
+            job = resolve_job(src_text, dst_text, self.opts["mirror"], self.opts.get("include_folder", False))
         except VeloxError as e:
             self.form_error = str(e)
             return False
@@ -2093,14 +2146,22 @@ class App:
             return
         q = self.queue[idx]
         new_opts = dict(q["opts"])
+        new_opts.setdefault("include_folder", False)
         if flag == "mirror":
             new_opts["mirror"] = not new_opts["mirror"]
         elif flag == "deep":
             new_opts["deep"] = not new_opts["deep"]
+        elif flag == "folder":
+            if getattr(q.get("job"), "kind", "dir") == "file":
+                self.form_error = ""
+                self.form_notice = "Folder applies to folder sources only — file jobs always copy the file itself."
+                self._dirty = True
+                return
+            new_opts["include_folder"] = not new_opts.get("include_folder", False)
         elif flag == "threads_delta":
             pass
         try:
-            job = resolve_job(q["src_text"], q["dst_text"], new_opts["mirror"])
+            job = resolve_job(q["src_text"], q["dst_text"], new_opts["mirror"], new_opts.get("include_folder", False))
         except VeloxError as e:
             self.form_error = str(e)
             return
@@ -2111,8 +2172,14 @@ class App:
         q["opts"] = new_opts
         q["job"] = job
         self.form_error = ""
-        self.form_notice = "Job #%d updated: mode %s" % (
-            idx + 1, "MIRROR (extras deleted)" if new_opts["mirror"] else "add / update")
+        if flag == "folder":
+            what = "NEST (copy the folder itself)" if new_opts["include_folder"] else "FLAT (contents only)"
+            self.form_notice = "Job #%d updated: folder %s" % (idx + 1, what)
+        elif flag == "mirror":
+            self.form_notice = "Job #%d updated: mode %s" % (
+                idx + 1, "MIRROR (extras deleted)" if new_opts["mirror"] else "add / update")
+        elif flag == "deep":
+            self.form_notice = "Job #%d updated: SHA-256 %s" % (idx + 1, "ON" if new_opts["deep"] else "OFF")
 
     def adjust_queue_threads(self, idx, delta):
         if not (0 <= idx < len(self.queue)):
@@ -2139,7 +2206,8 @@ class App:
         specs = []
         for i, q in enumerate(self.queue):
             try:
-                job = resolve_job(q["src_text"], q["dst_text"], q["opts"]["mirror"])
+                job = resolve_job(q["src_text"], q["dst_text"], q["opts"]["mirror"],
+                                  q["opts"].get("include_folder", False))
             except VeloxError as e:
                 self.form_error = "Job #%d: %s" % (i + 1, e)
                 return
@@ -2165,8 +2233,9 @@ class App:
                 "mon": {"phase": None, "t0": now, "samples": [], "speed": 0.0},
             }
             self._job_event(r, "Scan: comparing %s  →  %s" % (spec["job"].src, spec["job"].dst), "accent")
-            self._job_event(r, "Mode: %s · SHA-256 %s · %d thread(s)" % (
+            self._job_event(r, "Mode: %s · Folder %s · SHA-256 %s · %d thread(s)" % (
                 "MIRROR (extras deleted)" if spec["opts"]["mirror"] else "add / update (nothing deleted)",
+                "nest (whole folder)" if spec["opts"].get("include_folder") else "flat (contents only)",
                 "on" if spec["opts"]["deep"] else "off", spec["opts"]["threads"]),
                 "warn" if spec["opts"]["mirror"] else "dim")
             t = threading.Thread(target=run_backup,
@@ -2186,7 +2255,8 @@ class App:
         err = None
         for spec in self.last_batch:
             try:
-                job = resolve_job(spec["src_text"], spec["dst_text"], spec["opts"]["mirror"])
+                job = resolve_job(spec["src_text"], spec["dst_text"], spec["opts"]["mirror"],
+                                  spec["opts"].get("include_folder", False))
             except VeloxError as e:
                 if err is None:
                     err = str(e)
@@ -2336,7 +2406,7 @@ class App:
                 self.set_field(self.focus, "")
                 self.form_error = ""
             elif qi is not None:
-                self.focus = FOCUS_THREADS
+                self.focus = FOCUS_FOLDER
             else:
                 self.running = False
             self._dirty = True
@@ -2379,6 +2449,8 @@ class App:
                     self.toggle_queue_opt(qi, "deep")
                 elif low == "m":
                     self.toggle_queue_opt(qi, "mirror")
+                elif low == "f":
+                    self.toggle_queue_opt(qi, "folder")
                 elif ch in ("+", "="):
                     self.adjust_queue_threads(qi, 1)
                 elif ch == "-":
@@ -2410,6 +2482,8 @@ class App:
                 self.opts["mirror"] = not self.opts["mirror"]
             elif self.focus == FOCUS_DEEP:
                 self.opts["deep"] = not self.opts["deep"]
+            elif self.focus == FOCUS_FOLDER:
+                self.opts["include_folder"] = not self.opts.get("include_folder", False)
             elif self.focus == start_i or self.focus == FOCUS_THREADS:
                 self.start_all()
         elif kind == "left":
@@ -2417,6 +2491,8 @@ class App:
                 self.opts["mirror"] = not self.opts["mirror"]
             elif self.focus == FOCUS_DEEP:
                 self.opts["deep"] = not self.opts["deep"]
+            elif self.focus == FOCUS_FOLDER:
+                self.opts["include_folder"] = not self.opts.get("include_folder", False)
             elif self.focus == FOCUS_THREADS:
                 self.opts["threads"] = max(1, self.opts["threads"] - 1)
             elif is_text and f["cursor"] > 0:
@@ -2426,6 +2502,8 @@ class App:
                 self.opts["mirror"] = not self.opts["mirror"]
             elif self.focus == FOCUS_DEEP:
                 self.opts["deep"] = not self.opts["deep"]
+            elif self.focus == FOCUS_FOLDER:
+                self.opts["include_folder"] = not self.opts.get("include_folder", False)
             elif self.focus == FOCUS_THREADS:
                 self.opts["threads"] = min(64, self.opts["threads"] + 1)
             elif is_text and f["cursor"] < len(f["text"]):
@@ -2463,6 +2541,8 @@ class App:
                     self.opts["mirror"] = not self.opts["mirror"]
                 elif self.focus == FOCUS_DEEP:
                     self.opts["deep"] = not self.opts["deep"]
+                elif self.focus == FOCUS_FOLDER:
+                    self.opts["include_folder"] = not self.opts.get("include_folder", False)
                 elif self.focus == start_i:
                     self.start_all()
             elif ch in ("+", "="):
@@ -2475,6 +2555,8 @@ class App:
                 self.opts["mirror"] = not self.opts["mirror"]
             elif ch.lower() == "d":
                 self.opts["deep"] = not self.opts["deep"]
+            elif ch.lower() == "f":
+                self.opts["include_folder"] = not self.opts.get("include_folder", False)
             elif ch.lower() == "q":
                 self.running = False
         self._dirty = True
@@ -2556,7 +2638,7 @@ class App:
                 self.set_field(0, "")
                 self.set_field(1, "")
                 self.form_error = ""
-                self.form_notice = "Ready for a new batch — add as many jobs as you like."
+                self.form_notice = ""
                 self._dirty = True
             elif ch == "e":
                 r = self.selected_runtime()
@@ -2615,16 +2697,13 @@ class App:
         return row_render(pick_hint(variants, w), w)
 
     def draw_help(self, w, h):
-        header = render_header(w, "Help & guide", None, self.engine_label())
-        compact = h < 18
-        if compact:
-            header = header[:1]
-        else:
-            header = header + [blank_row(w)]
+        full_w = w
+        pad, w = layout_column(w)
+        header = screen_header(w, h, "Help & guide", self.engine_label())
         cw = w - 6
         lines = build_guide_lines(GUIDE_CONTENT, cw)
-        footer = self._help_footer(w)
-        visible = max(1, h - len(header) - 2 - 1)
+        footer_rendered = footer_stack(w, h, self._help_footer(w))
+        visible = max(1, h - len(header) - 2 - len(footer_rendered))
         total = len(lines)
         max_scroll = max(0, total - visible)
         try:
@@ -2639,13 +2718,12 @@ class App:
             shown.append([(" ", "")])
         badge = ("%d–%d of %d" % (start + 1, end, total)) if total > visible else ""
         rows = list(header)
-        rows += framed_panel("Guide", shown, w, border_color=C_BORDER, title_color=C_MUTED,
-                             badge=badge, badge_color=C_DIM)
-        while len(rows) < h - 1:
+        rows += framed_panel("Guide", shown, w, border_color=C_BORDER, title_color=C_TEXT + BOLD,
+                             badge=badge, badge_color=(BG_PILL + C_MUTED + BOLD) if badge else None)
+        while len(rows) < h - len(footer_rendered):
             rows.append(blank_row(w))
-        rows = rows[:h - 1]
-        rows.append(footer)
-        return rows
+        rows = rows[:h - len(footer_rendered)] + footer_rendered
+        return [place_row(r, full_w, pad) for r in rows]
 
     # ---- main loop -------------------------------------------------------
     def run(self):
@@ -2745,25 +2823,30 @@ class App:
         dst_text = self.fields[1]["text"].strip()
         if not src_text or not dst_text:
             return None
+        include = bool(self.opts.get("include_folder", False))
         try:
-            job = resolve_job(src_text, dst_text, self.opts["mirror"])
+            job = resolve_job(src_text, dst_text, self.opts["mirror"], include)
         except Exception:
             return None
+        arrow = C_ACCENT2 + BOLD
+        name_col = C_TEXT + BOLD
         if job.kind == "dir":
             sname = os.path.basename(job.src.rstrip("\\/")) or job.src
-            dname = os.path.basename(job.dst.rstrip("\\/")) or job.dst
-            if sname.lower() == dname.lower():
-                lead = [("  →  ", C_DIM), ("Folder ", C_DIM), (sname, C_TEXT), (" → ", C_DIM)]
+            if include:
+                lead = [("  →  ", arrow), ("Folder ", C_MUTED), (sname, name_col), (" → ", C_DIM)]
                 used = sum(len(t) for t, _ in lead)
+                hint_txt = "   ·   Folder ON = copy the folder itself"
+                if cw - used - len(hint_txt) >= 22:
+                    return lead + [(trunc_mid(job.dst, cw - used - len(hint_txt)), C_ACCENT), (hint_txt, C_DIM)]
                 return lead + [(trunc_mid(job.dst, max(8, cw - used)), C_ACCENT)]
-            lead = [("  →  ", C_DIM), ("Contents of ", C_DIM), (sname, C_TEXT), (" → ", C_DIM)]
+            lead = [("  →  ", arrow), ("Contents of ", C_MUTED), (sname, name_col), (" → ", C_DIM)]
             used = sum(len(t) for t, _ in lead)
-            hint_txt = "   ·   to nest it, add \\%s to Destination" % sname
-            if cw - used - len(hint_txt) >= 16:
+            hint_txt = "   ·   Folder ON copies the whole folder"
+            if cw - used - len(hint_txt) >= 22:
                 return lead + [(trunc_mid(job.dst, cw - used - len(hint_txt)), C_ACCENT), (hint_txt, C_DIM)]
             return lead + [(trunc_mid(job.dst, max(8, cw - used)), C_ACCENT)]
         fname = os.path.basename(job.src)
-        lead = [("  →  ", C_DIM), ("File ", C_DIM), (fname, C_TEXT), (" → ", C_DIM)]
+        lead = [("  →  ", arrow), ("File ", C_MUTED), (fname, name_col), (" → ", C_DIM)]
         used = sum(len(t) for t, _ in lead)
         return lead + [(trunc_mid(job.dst, max(8, cw - used)), C_ACCENT)]
 
@@ -2773,54 +2856,75 @@ class App:
             return [("▸ " if focused else "  ", C_ACCENT + BOLD if focused else ""),
                     (label, C_ACCENT + BOLD if focused else C_MUTED)] + value_spans
 
+        sep = "   " if cw >= 64 else "  "
         mir_on = bool(self.opts["mirror"])
         mir_col = (C_WARN + BOLD) if mir_on else (C_TEXT if self.focus == FOCUS_MIRROR else C_MUTED)
-        mir_val = [(" " + ("ON " if mir_on else "OFF"), mir_col)]
+        mir_val = [(" " + ("ON" if mir_on else "OFF"), mir_col)]
         sha_on = bool(self.opts["deep"])
         sha_col = (C_OK + BOLD) if sha_on else (C_TEXT if self.focus == FOCUS_DEEP else C_MUTED)
-        sha_val = [(" " + ("ON " if sha_on else "OFF"), sha_col)]
+        sha_val = [(" " + ("ON" if sha_on else "OFF"), sha_col)]
         tfoc = self.focus == FOCUS_THREADS
         key_col = C_ACCENT + BOLD if tfoc else C_MUTED
-        val = [(" −", key_col), (" %2d " % self.opts["threads"], C_TEXT + BOLD), ("+", key_col)]
-        spans = opt(FOCUS_MIRROR, "Mirror", mir_val) + [("   ", "")]
-        spans += opt(FOCUS_DEEP, "SHA-256", sha_val) + [("   ", "")]
-        spans += opt(FOCUS_THREADS, "Threads", val)
+        num_col = C_ACCENT + BOLD if tfoc else C_TEXT + BOLD
+        val = [(" −", key_col), ("%2d" % self.opts["threads"], num_col), (" +", key_col)]
+        fld_on = bool(self.opts.get("include_folder", False))
+        fld_col = (C_ACCENT2 + BOLD) if fld_on else (C_TEXT if self.focus == FOCUS_FOLDER else C_MUTED)
+        fld_val = [(" " + ("ON" if fld_on else "OFF"), fld_col)]
+        spans = opt(FOCUS_MIRROR, "Mirror", mir_val) + [(sep, "")]
+        spans += opt(FOCUS_DEEP, "SHA-256", sha_val) + [(sep, "")]
+        spans += opt(FOCUS_THREADS, "Threads", val) + [(sep, "")]
+        spans += opt(FOCUS_FOLDER, "Folder", fld_val)
         return spans
 
     def _start_row(self, cw):
         focused = self.focus == self.start_index()
         n = len(self.queue)
         count = ("%d job%s" % (n, "" if n == 1 else "s")) if n else "no jobs yet"
+        if not n:
+            if focused:
+                return [("  ", ""), (" Start all · no jobs yet ", BG_PILL + C_MUTED + BOLD)]
+            return [("  Start all", C_DIM), ("   ·   ", C_DIM), ("no jobs yet", C_DIM)]
         if focused:
             spans = [("  ", ""), (" Start all · %s " % count, BG_TEAL + C_TEXT + BOLD)]
         else:
-            spans = [("  Start all", C_ACCENT), ("   ·   ", C_DIM), (count, C_MUTED)]
+            spans = [("  Start all", C_ACCENT + BOLD), ("   ·   ", C_DIM), (count, C_MUTED)]
         used = sum(len(t) for t, _ in spans)
-        gap = cw - used - len("Enter")
-        if n and gap > 1:
-            spans += [(" " * gap, ""), ("Enter", C_DIM)]
+        hint = " Enter "
+        gap = cw - used - len(hint)
+        if gap > 1:
+            spans += [(" " * gap, ""), (hint, BG_PILL + C_ACCENT + BOLD)]
         return spans
 
     def _queue_row(self, idx, cw):
         q = self.queue[idx]
         focused = self.focus == QUEUE_BASE + idx
+        bg = BG_TEAL if focused else ""
         o = q["opts"]
         j = q["job"]
         mode = "MIR" if o["mirror"] else "ADD"
-        mode_style = C_WARN + BOLD if o["mirror"] else C_MUTED
+        mode_style = (C_WARN + BOLD) if o["mirror"] else C_TEAL
+        nest_txt = "NEST" if o.get("include_folder", False) else "FLAT"
+        nest_style = (C_ACCENT2 + BOLD) if o.get("include_folder", False) else C_DIM
         deep_txt = "SHA " if o["deep"] else "fast"
-        deep_style = C_OK if o["deep"] else C_DIM
-        right = [(mode, mode_style), ("  ", ""), (deep_txt, deep_style), ("  ", ""), ("T%-2d" % o["threads"], C_DIM)]
-        right_len = 3 + 2 + 4 + 2 + 3
+        deep_style = (C_PURPLE + BOLD) if o["deep"] else C_DIM
+        right = [(mode, bg + mode_style), ("  ", bg), (nest_txt, bg + nest_style), ("  ", bg),
+                 (deep_txt, bg + deep_style), ("  ", bg), ("T%-2d" % o["threads"], bg + C_MUTED)]
+        right_len = 3 + 2 + 4 + 2 + 4 + 2 + 3
         prefix_len = 6
         route = "%s → %s" % (j.src, j.dst)
         route_room = max(8, cw - prefix_len - right_len - 2)
         route = trunc_mid(route, route_room)
         gap = max(1, cw - prefix_len - len(route) - right_len)
-        return [("▸ " if focused else "  ", C_ACCENT + BOLD if focused else ""),
-                ("%2d  " % (idx + 1), C_MUTED),
-                (route, C_TEXT + BOLD if focused else C_TEXT),
-                (" " * gap, "")] + right
+        path_style = bg + (C_TEXT + BOLD if focused else C_TEXT)
+        spans = [("▸ " if focused else "  ", (C_ACCENT + BOLD + bg) if focused else ""),
+                 ("%2d  " % (idx + 1), bg + ((C_ACCENT2 + BOLD) if focused else C_MUTED))]
+        if " → " in route:
+            left, right_path = route.split(" → ", 1)
+            spans += [(left, path_style), (" → ", bg + C_ACCENT2 + BOLD), (right_path, path_style)]
+        else:
+            spans.append((route, path_style))
+        spans += [(" " * gap, bg)] + right
+        return spans
 
     def _form_footer(self, w):
         qi = self.focus_queue_idx()
@@ -2868,14 +2972,26 @@ class App:
             ]
         elif self.focus == FOCUS_THREADS:
             variants = [
-                [("←/→", "or −/+ workers per job (1–64)"), ("Enter", "start all"), ("F1", "help"), ("Esc", "quit")],
+                [("←/→", "or −/+ workers (1–64)"), ("Enter", "start all"), ("F1", "help"), ("Esc", "quit")],
                 [("←/→", "workers"), ("−/+", "adjust"), ("Enter", "start"), ("Esc", "quit")],
+            ]
+        elif self.focus == FOCUS_FOLDER:
+            variants = [
+                [("←/→", "toggle Folder — ON copies the folder itself inside Destination, OFF copies only its contents"),
+                 ("F1", "help"), ("Esc", "quit")],
+                [("←/→", "Folder ON = whole folder inside Destination, OFF = contents only"), ("F1", "help"), ("Esc", "quit")],
+                [("←/→", "Folder ON = whole folder, OFF = contents only"), ("F1", "help"), ("Esc", "quit")],
+                [("←/→", "toggle Folder (nest / flat)"), ("Esc", "quit")],
+                [("←/→", "toggle Folder"), ("Esc", "quit")],
             ]
         elif qi is not None:
             variants = [
-                [("Enter", "start all"), ("←/→", "mirror"), ("D", "SHA-256"), ("+/−", "threads"), ("Del", "remove"), ("F1", "help"), ("Esc", "back")],
-                [("Enter", "start"), ("←/→", "mirror"), ("D", "SHA"), ("Del", "del"), ("Esc", "back")],
-                [("Enter", "start"), ("←/→", "mirror"), ("Del", "remove"), ("Esc", "back")],
+                [("Enter", "start all"), ("←/→", "mirror"), ("F", "folder"), ("D", "SHA"), ("+/−", "threads"),
+                 ("Del", "remove"), ("Esc", "back")],
+                [("Enter", "start all"), ("←/→", "mirror"), ("F", "folder"), ("D", "SHA"), ("Del", "remove"),
+                 ("Esc", "back")],
+                [("Enter", "start"), ("←/→", "mirror"), ("F", "folder"), ("Del", "remove"), ("Esc", "back")],
+                [("Enter", "start"), ("F", "folder"), ("Esc", "back")],
             ]
         else:
             variants = [
@@ -2885,16 +3001,37 @@ class App:
             ]
         return pick_hint(variants, w)
 
+    def _empty_queue_rows(self, cw, room):
+        """Quiet three-line welcome inside the empty Queue panel (drops lines as space shrinks)."""
+        head = [("  ◌  ", C_TEAL + BOLD), ("No jobs yet", C_TEXT + BOLD),
+                (" — add as many as you like.", C_DIM)]
+        if room <= 1:
+            return [[("  ◌  ", C_TEAL + BOLD), ("No jobs yet", C_TEXT + BOLD),
+                     (" — enter a Source and Destination above.", C_DIM)]]
+        step = [("   ", ""),
+                (" 1 ", BG_PILL + C_ACCENT + BOLD), ("Source", C_TEXT),
+                ("  →  ", C_DIM),
+                (" 2 ", BG_PILL + C_ACCENT + BOLD), ("Destination", C_TEXT),
+                ("  →  ", C_DIM),
+                (" 3 ", BG_PILL + C_ACCENT + BOLD), ("Enter to start", C_TEXT)]
+        rows = [head, step]
+        if room >= 3:
+            full = "Tab completes paths  ·  Ctrl+V pastes  ·  SHA-256 deep verify is on by default"
+            mid = "Tab completes  ·  Ctrl+V pastes  ·  SHA-256 deep verify ON"
+            short = "Tab completes  ·  Ctrl+V pastes  ·  SHA-256 ON"
+            tip = full if cw >= len(full) + 3 else (mid if cw >= len(mid) + 3 else short)
+            rows.append([("   " + tip, C_DIM)])
+        return rows[:room]
+
     def draw_form(self, w, h):
-        header = render_header(w, "Multi-job backup", None, self.engine_label())
-        compact = h < 18
-        if compact:
-            header = header[:1]
-        else:
-            header = header + [blank_row(w)]
+        full_w = w
+        pad, w = layout_column(w)
         cw = w - 6
+        compact = h < 18
+        header = screen_header(w, h, "Multi-job backup", self.engine_label())
+        footer_rows = footer_stack(w, h, row_render(self._form_footer(w), w))
+        body_room = max(1, h - len(header) - len(footer_rows))
         qi = self.focus_queue_idx()
-        form_active = qi is None
 
         job_rows = [
             self._field_row(cw, FOCUS_SRC, "Source", "Folder or file path"),
@@ -2907,47 +3044,49 @@ class App:
             job_rows.append([(" ", "")])
         job_rows.append(self._options_row(cw))
         job_rows.append(self._start_row(cw))
-        rows = list(header)
-        rows += framed_panel("New job", job_rows, w,
-                             border_color=C_TEAL if form_active else C_BORDER,
-                             title_color=C_TEXT + BOLD if form_active else C_MUTED)
-
+        block = list(framed_panel("New job", job_rows, w,
+                                  border_color=C_BORDER,
+                                  title_color=(C_TEXT + BOLD) if qi is None else C_MUTED))
         if self.form_error:
-            rows.append(row_render([("  ✖  ", C_ERR + BOLD), (trunc(self.form_error, w - 7), C_ERR)], w))
+            block.append(row_render([("  ✖  ", C_ERR + BOLD), (trunc(self.form_error, w - 7), C_ERR)], w))
         elif self.form_notice:
-            rows.append(row_render([("  ✔  ", C_OK + BOLD), (trunc(self.form_notice, w - 7), C_OK)], w))
+            block.append(row_render([("  ✔  ", C_OK + BOLD), (trunc(self.form_notice, w - 7), C_OK)], w))
 
-        body_room = h - 1
-        avail = body_room - len(rows)
+        n = len(self.queue)
+        avail = body_room - len(block)
         if avail >= 3:
-            n = len(self.queue)
-            q_content = min(max(1, n), avail - 2)
+            gap = 1 if avail >= 5 else 0
+            panel_rows = max(1, avail - gap - 2)
             if n == 0:
-                q_rows = [[("  No jobs yet — enter Source and Destination above.", C_DIM)]]
-                q_badge = ""
-                q_bcol = C_DIM
+                q_rows = self._empty_queue_rows(cw, min(3, panel_rows))
+                q_badge, q_bcol = "", None
             else:
                 anchor = qi if qi is not None else n - 1
+                q_content = min(n, panel_rows)
                 q_start = self._window_start(n, q_content, anchor)
                 q_end = min(n, q_start + q_content)
                 q_rows = [self._queue_row(i, cw) for i in range(q_start, q_end)]
                 if n > q_content:
                     q_badge = "%d–%d of %d" % (q_start + 1, q_end, n)
-                    q_bcol = C_MUTED
                 else:
                     q_badge = "%d job%s" % (n, "" if n == 1 else "s")
-                    q_bcol = C_DIM
-            rows += framed_panel("Queue", q_rows, w,
-                                 border_color=C_TEAL if qi is not None else C_BORDER,
-                                 title_color=C_TEXT + BOLD if qi is not None else C_MUTED,
-                                 badge=q_badge, badge_color=q_bcol)
+                q_bcol = BG_PILL + C_MUTED + BOLD
+            if gap:
+                block.append(blank_row(w))
+            block += framed_panel("Queue", q_rows, w, border_color=C_BORDER,
+                                  title_color=(C_TEXT + BOLD) if qi is not None else C_MUTED,
+                                  badge=q_badge, badge_color=q_bcol)
 
-        if len(rows) > body_room:
-            rows = rows[:body_room]
-        while len(rows) < body_room:
+        if len(block) > body_room:
+            block = block[:body_room]
+        free = max(0, body_room - len(block))
+        top = free // 2
+        rows = list(header) + [blank_row(w)] * top + block + [blank_row(w)] * (free - top) + footer_rows
+        if len(rows) > h:
+            rows = rows[:h]
+        while len(rows) < h:
             rows.append(blank_row(w))
-        rows.append(row_render(self._form_footer(w), w))
-        return rows
+        return [place_row(r, full_w, pad) for r in rows]
 
     # ---- views / metrics -------------------------------------------------
     @staticmethod
@@ -3267,6 +3406,10 @@ class App:
         used3 = sum(len(t) for t, _ in row3)
         extras3 = [
             [("   Mode ", C_MUTED), (mode_txt, C_WARN if opts["mirror"] else C_ACCENT2 + BOLD)],
+        ]
+        if getattr(r.get("job"), "kind", "dir") == "dir":
+            extras3.append([(" · Folder %s" % ("nest" if opts.get("include_folder") else "flat"), C_DIM)])
+        extras3 += [
             [(" · %d workers" % opts["threads"], C_DIM)],
             [(" · SHA-256 %s" % ("on" if opts["deep"] else "off"), C_DIM)],
         ]
@@ -3432,9 +3575,13 @@ class App:
         mode_txt = "MIRROR (extras deleted)" if opts.get("mirror") else "ADD / UPDATE (nothing deleted)"
         row3 = [(" Mode ", C_MUTED), (mode_txt, C_WARN if opts.get("mirror") else C_ACCENT2 + BOLD)]
         used3 = sum(len(t) for t, _ in row3)
-        for chunk in ([("   ·   engine ", C_MUTED), (res.get("engine") or "-", C_TEXT)],
+        folder_txt = "nest (whole folder)" if opts.get("include_folder") else "flat (contents only)"
+        chunks3 = []
+        if getattr(job, "kind", "dir") == "dir":
+            chunks3.append([("   ·   folder ", C_MUTED), (folder_txt, C_TEXT)])
+        for chunk in chunks3 + [[("   ·   engine ", C_MUTED), (res.get("engine") or "-", C_TEXT)],
                       [("   ·   workers ", C_MUTED), (str(opts.get("threads", "-")), C_TEXT)],
-                      [("   ·   SHA-256 ", C_MUTED), ("on" if opts.get("deep") else "off", C_OK if opts.get("deep") else C_DIM)]):
+                      [("   ·   SHA-256 ", C_MUTED), ("on" if opts.get("deep") else "off", C_OK if opts.get("deep") else C_DIM)]]:
             clen = sum(len(t) for t, _ in chunk)
             if used3 + clen <= cw:
                 row3 += chunk
@@ -3493,8 +3640,10 @@ class App:
 
     # ---- running screen --------------------------------------------------
     def draw_running(self, w, h):
+        full_w = w
         if not self.runtimes:
-            return [blank_row(w)]
+            return [blank_row(full_w)]
+        pad, w = layout_column(w)
         now = time.time()
         views = [self._view(r, now) for r in self.runtimes]
         n = len(self.runtimes)
@@ -3503,14 +3652,12 @@ class App:
         sel_v = views[self.selected]
         cw = w - 6
 
-        header = render_header(w, "Backup in progress", None, self.engine_label())
-        if h >= 22:
-            header.append(blank_row(w))
+        header = screen_header(w, h, "Backup in progress", self.engine_label())
         want_overview = h >= 21
         modal_rows = [self._cancel_modal_row(sel_r, cw)] if self.confirm is not None else []
         detail_rows = self._running_detail_rows(sel_r, sel_v, cw)
-        footer_rendered = [self._running_footer(w)]
-        modal_h = len(modal_rows)
+        footer_rendered = footer_stack(w, h, self._running_footer(w))
+        modal_h = len(modal_rows) + (1 if modal_rows else 0)
 
         def jobs_space_for(drows, with_overview):
             fixed = len(header) + (5 if with_overview else 0) + modal_h + (len(drows) + 2) + len(footer_rendered)
@@ -3540,11 +3687,12 @@ class App:
         if want_overview:
             any_running = any(not v["finished"] for v in views)
             rows += framed_panel("Overview", self._overview_rows(views, now, cw), w, border_color=C_BORDER,
-                                 title_color=C_MUTED, badge=("LIVE" if any_running else "DONE"),
-                                 badge_color=(C_OK if any_running else C_MUTED))
+                                 title_color=C_TEXT + BOLD, badge=("● LIVE" if any_running else "DONE"),
+                                 badge_color=BG_PILL + ((C_OK if any_running else C_MUTED) + BOLD))
         if modal_rows:
             for mr in modal_rows:
                 rows.append(row_render(mr, w))
+            rows.append(blank_row(w))
 
         # ---- jobs panel ----
         j_start = self._window_start(n, jobs_content, self.selected)
@@ -3552,21 +3700,20 @@ class App:
         job_rows = [self._job_row(self.runtimes[i], views[i], cw, i == self.selected) for i in range(j_start, j_end)]
         if n > jobs_content:
             j_badge = "%d–%d of %d" % (j_start + 1, j_end, n)
-            j_bcol = C_MUTED
         else:
             j_badge = "%d job%s" % (n, "" if n == 1 else "s")
-            j_bcol = C_DIM
-        rows += framed_panel("Jobs", job_rows, w, border_color=C_BORDER, title_color=C_MUTED,
-                             badge=j_badge, badge_color=j_bcol)
+        rows += framed_panel("Jobs", job_rows, w, border_color=C_BORDER, title_color=C_TEXT + BOLD,
+                             badge=j_badge, badge_color=BG_PILL + C_MUTED + BOLD)
 
         # ---- selected job detail ----
         if sel_v["finished"]:
             dcol = STATUS_COLORS.get(sel_v["status"], C_DIM)
         else:
-            dcol = C_TEAL
-        rows += framed_panel("Job %d" % (self.selected + 1), detail_rows, w, border_color=dcol,
-                             title_color=C_MUTED,
-                             badge=("DONE" if sel_v["finished"] else "RUNNING"), badge_color=dcol)
+            dcol = C_ACCENT2
+        rows += framed_panel("Job %d" % (self.selected + 1), detail_rows, w, border_color=C_BORDER,
+                             title_color=C_TEXT + BOLD,
+                             badge=("DONE" if sel_v["finished"] else "RUNNING"),
+                             badge_color=BG_PILL + dcol + BOLD)
 
         # ---- activity of selected job ----
         if activity_content > 0:
@@ -3583,7 +3730,7 @@ class App:
         while len(rows) < body_room:
             rows.append(blank_row(w))
         rows += footer_rendered
-        return rows
+        return [place_row(r, full_w, pad) for r in rows]
     def _event_row(self, ev):
         ts, text, level = ev
         col = {"info": C_MUTED, "accent": C_ACCENT, "warn": C_WARN, "err": C_ERR, "dim": C_DIM, "ok": C_OK}.get(level, C_MUTED)
@@ -3676,8 +3823,10 @@ class App:
         return row_render(pick_hint(variants, w), w)
 
     def draw_done(self, w, h):
+        full_w = w
         if not self.runtimes:
-            return [blank_row(w)]
+            return [blank_row(full_w)]
+        pad, w = layout_column(w)
         now = time.time()
         views = [self._view(r, now) for r in self.runtimes]
         n = len(self.runtimes)
@@ -3693,10 +3842,8 @@ class App:
         for ln in problem_lines:
             for wl in wrap_text(ln, cw - 6):
                 problem_rows.append([(" ! " + wl, C_ERR)])
-        footer_rendered = [self._done_footer(w)]
-        header = render_header(w, "Batch report", None, self.engine_label())
-        if h >= 22:
-            header.append(blank_row(w))
+        footer_rendered = footer_stack(w, h, self._done_footer(w))
+        header = screen_header(w, h, "Batch report", self.engine_label())
 
         def jobs_space_for(srows, drows):
             fixed = len(header) + (len(srows) + 2) + (len(drows) + 2) + len(footer_rendered)
@@ -3724,7 +3871,8 @@ class App:
 
         rows = list(header)
         rows += framed_panel("Summary", summary_rows, w, border_color=C_BORDER,
-                             title_color=C_MUTED, badge=time.strftime("%H:%M:%S"), badge_color=C_DIM)
+                             title_color=C_TEXT + BOLD, badge=time.strftime("%H:%M:%S"),
+                             badge_color=BG_PILL + C_MUTED + BOLD)
 
         # ---- results list ----
         j_start = self._window_start(n, jobs_content, self.selected)
@@ -3732,18 +3880,17 @@ class App:
         job_rows = [self._job_row(self.runtimes[i], views[i], cw, i == self.selected) for i in range(j_start, j_end)]
         if n > jobs_content:
             j_badge = "%d–%d of %d" % (j_start + 1, j_end, n)
-            j_bcol = C_MUTED
         else:
             j_badge = "%d job%s" % (n, "" if n == 1 else "s")
-            j_bcol = C_DIM
-        rows += framed_panel("Jobs", job_rows, w, border_color=C_BORDER, title_color=C_MUTED,
-                             badge=j_badge, badge_color=j_bcol)
+        rows += framed_panel("Jobs", job_rows, w, border_color=C_BORDER, title_color=C_TEXT + BOLD,
+                             badge=j_badge, badge_color=BG_PILL + C_MUTED + BOLD)
 
         # ---- selected job detail ----
         st_col = STATUS_COLORS.get(views[self.selected]["status"], C_DIM)
-        rows += framed_panel("Job %d" % (self.selected + 1), detail_rows, w, border_color=st_col,
-                             title_color=C_MUTED,
-                             badge=STATUS_TITLES.get(views[self.selected]["status"], "JOB"), badge_color=st_col)
+        rows += framed_panel("Job %d" % (self.selected + 1), detail_rows, w, border_color=C_BORDER,
+                             title_color=C_TEXT + BOLD,
+                             badge=STATUS_TITLES.get(views[self.selected]["status"], "JOB"),
+                             badge_color=BG_PILL + st_col + BOLD)
 
         # ---- problems (priority) or activity for the selected job ----
         if leftover >= 3 and problem_rows:
@@ -3751,7 +3898,8 @@ class App:
             if take > 0:
                 rows += framed_panel("Needs attention", problem_rows[:take], w,
                                      border_color=C_ERR, title_color=C_ERR + BOLD,
-                                     badge="job %d" % (self.selected + 1), badge_color=C_ERR)
+                                     badge="job %d" % (self.selected + 1),
+                                     badge_color=BG_PILL + C_ERR + BOLD)
         elif leftover >= 4:
             take = leftover - 2
             evs = sel_r["events"][-take:]
@@ -3767,7 +3915,7 @@ class App:
         while len(rows) < body_room:
             rows.append(blank_row(w))
         rows += footer_rendered
-        return rows
+        return [place_row(r, full_w, pad) for r in rows]
 
 
 # ============================================================================
@@ -3780,25 +3928,26 @@ GUIDE_CONTENT = [
     ("p", "A complete Persian tutorial sits next to velox.py: run 'python velox.py --guide' to print its exact path."),
     ("kv", "1", "Type or paste a Source (folder or single file) and press Enter."),
     ("kv", "2", "Type the Destination folder and press Enter to add the job to the queue."),
-    ("kv", "3", "Repeat for as many jobs as you need; each job may use different options."),
+    ("kv", "3", "Repeat for as many jobs as you need; each job can use its own Mirror, SHA-256, Threads and Folder options."),
     ("kv", "4", "Press Enter on the empty Source (or move to 'Start all' and press Enter). All queued jobs run at the same time."),
     ("h", "Paths & destinations"),
-    ("kv", "Folder", "The destination is the exact target folder (created if missing). It receives the contents of the source folder itself — no extra folder level is added."),
-    ("kv", "File", "For a single file, enter a destination folder (the file keeps its name) or a full file path with the same file name."),
-    ("kv", "Preview", "When both paths are valid, a '→' line under the fields shows the result: 'Folder NAME → path' (exact copy at that path) or 'Contents of NAME → path' with a hint to add the folder name to Destination if you want the folder nested."),
+    ("kv", "Folder OFF", "Default: Destination is the exact target folder (created if missing) and receives only the contents of the source folder — no extra folder level is added."),
+    ("kv", "Folder ON", "Destination is the parent folder: the source folder itself is placed inside it, so Destination\\FolderName is created and holds the copy. Use this when you want the whole folder copied as a folder."),
+    ("kv", "File", "For a single file, enter a destination folder (the file keeps its name) or a full file path with the same file name. The Folder option only applies to folder sources."),
+    ("kv", "Preview", "When both paths are valid, a '→' line under the fields shows the result: 'Contents of NAME → path' with Folder OFF, or 'Folder NAME → Destination\\NAME' with Folder ON."),
     ("kv", "Editing", "Source/Destination accept normal typing, Home/End, Delete, Backspace, Ctrl+U (clear) and Ctrl+V (paste)."),
     ("kv", "Tab", "Completes the path from disk. Spaces in paths are fine — no quotes are needed in these fields."),
-    ("kv", "Rules", "Drive roots cannot be sources. A destination equal to its source, inside the source, or overlapping another queued job is rejected."),
+    ("kv", "Rules", "Drive roots cannot be sources. A destination inside the source, a source inside the destination, a Folder ON destination that resolves to the source itself, or overlapping queued jobs are rejected."),
     ("h", "Job options"),
     ("kv", "Mirror OFF", "Default and safe: files are added or updated in the destination; nothing there is ever deleted."),
     ("kv", "Mirror ON", "Exact mirror: files and folders in the destination that do not exist in the source are deleted."),
     ("kv", "SHA-256 ON", "Default: after copying, every file is hashed on both sides and compared byte for byte."),
     ("kv", "SHA-256 OFF", "Faster: only the file tree is re-scanned (names, sizes, timestamps). Same-size, same-time edits may be missed."),
     ("kv", "Threads", "Workers per job (1–64). More workers can speed up many small files. Each job keeps its own value."),
-    ("p", "Options apply to jobs added next; you can also change them on any queued job."),
+    ("p", "Options apply to jobs added next (Mirror, SHA-256, Threads and Folder); you can also change them on any queued job."),
     ("h", "Queue"),
     ("kv", "Add", "Enter on Destination adds the typed pair with the current options."),
-    ("kv", "Edit row", "Focus a queued job: Left/Right or M toggles Mirror, D toggles SHA-256, + / - changes threads."),
+    ("kv", "Edit row", "Focus a queued job: Left/Right or M toggles Mirror, F toggles Folder (FLAT / NEST), D toggles SHA-256, + / - changes threads."),
     ("kv", "Remove", "Delete, Backspace or X removes the focused queued job."),
     ("kv", "Start", "Enter on the empty Source or Destination, Enter or S on a queued row, Enter on 'Start all', or S from any option row starts the whole queue."),
     ("p", "There is no fixed job limit; the queue scrolls. If only one field is filled, starting stops with an error instead of guessing."),
@@ -3825,6 +3974,7 @@ GUIDE_CONTENT = [
     ("kv", "--mirror", "Start with Mirror ON (default OFF)."),
     ("kv", "--deep / --no-deep", "Turn SHA-256 deep verification on (default) or off."),
     ("kv", "--threads N", "Set workers per job (1–64)."),
+    ("kv", "--folder / --no-folder", "Copy the whole source folder inside Destination (ON) or only its contents (OFF, default)."),
     ("kv", "-V / -h", "Show version / command-line summary."),
     ("p", "If both SOURCE and DESTINATION are given, the job is pre-filled and ready to add or start."),
     ("h", "Logs, history & troubleshooting"),
@@ -3835,7 +3985,7 @@ GUIDE_CONTENT = [
     ("kv", "Small window", "64 x 16 is the minimum size; enlarge the terminal for more queue rows and activity lines."),
     ("kv", "Long paths", "Windows long paths are handled by robocopy; Unicode names are preserved."),
     ("h", "Keyboard reference"),
-    ("kv", "Form", "Up/Down move · Tab complete/next · Shift+Tab back · Left/Right/Space toggle · Enter next/add · Enter on empty Source starts the queue · Del/X remove queued job · S start · Esc clear/back/quit · Ctrl+C quit · F1 help"),
+    ("kv", "Form", "Up/Down move · Tab complete/next · Shift+Tab back · Left/Right/Space toggle · Enter next/add · Enter on empty Source starts the queue · Del/X remove queued job · S start · M Mirror · D SHA-256 · F Folder · +/- threads · Esc clear/back/quit · Ctrl+C quit · F1 help"),
     ("kv", "Running", "Up/Down/Tab select · Home/End first/last · X/Delete cancel selected · Esc/Ctrl+C/Q cancel all · Y confirm · F1/? help"),
     ("kv", "Results", "Up/Down select · E open destination · L open logs · R run batch again · N new batch · Q/Esc quit · F1/? help"),
     ("kv", "Help", "Up/Down scroll · PgUp/PgDn page · Home/End top/bottom · Esc, ? or F1 close"),
@@ -3879,6 +4029,8 @@ Options:
   --deep            Enable SHA-256 deep verification (default: on)
   --no-deep         Skip SHA-256 deep verification (quick tree verify only)
   --threads N       Parallel workers per job (default: auto, 1-64)
+  --folder          Copy the whole source folder itself INSIDE Destination (Destination\\FolderName)
+  --no-folder       Copy only the contents of the source folder into Destination (default)
   --guide           Print the path of the full Persian tutorial (آموزش_VELOX.md)
   -h, --help        Show this help
   -V, --version     Show version
@@ -3892,8 +4044,12 @@ Queue workflow:
   Repeat to queue as many different jobs as you like. "Start all" runs all of them
   simultaneously, each with its own progress bar, sent/left size, speed, elapsed
   time, ETA, files, current item and activity log.
-  Destination is always the exact target folder (created if missing). For a single
-  file, give a folder (or a full file path with the same file name).
+  The Folder option decides where a folder source lands:
+    OFF (default)   Destination is the exact target folder and receives only the
+                    contents of the source folder (no extra folder level).
+    ON              Destination is the parent folder; the source folder itself is
+                    copied inside it, so Destination\\FolderName is created.
+  For a single file, give a folder (or a full file path with the same file name).
   Jobs with overlapping sources/destinations are rejected, so parallel jobs can
   never read what another job is writing or write over each other.
 
@@ -3904,7 +4060,7 @@ Interactive keys (form / queue):
   Ctrl+V            Paste clipboard        Ctrl+U  Clear field
   Enter             Next field; on Destination = add job; on queue/Start all = start all
   Delete / X        Remove the focused queued job
-  D / M             On a queued job: toggle SHA-256 deep verify / mirror
+  D / M / F         Toggle SHA-256 / Mirror / Folder (outside text fields or on a queued row)
   + / -             On Threads row or a queued job: adjust worker count
   S                 Start the whole queue         Esc  Clear field / back / quit
   F1  (?)           Open the full guide           Ctrl+C  Quit
@@ -3939,7 +4095,7 @@ def guide_path() -> Path:
 
 
 def parse_args(argv):
-    opts = {"source": "", "dest": "", "mirror": None, "deep": None, "threads": None}
+    opts = {"source": "", "dest": "", "mirror": None, "deep": None, "threads": None, "folder": None}
     positional = []
     i = 0
     while i < len(argv):
@@ -3966,6 +4122,10 @@ def parse_args(argv):
             opts["deep"] = True
         elif a == "--no-deep":
             opts["deep"] = False
+        elif a == "--folder":
+            opts["folder"] = True
+        elif a == "--no-folder":
+            opts["folder"] = False
         elif a == "--threads":
             i += 1
             if i >= len(argv):
@@ -4010,6 +4170,8 @@ def main(argv=None):
         app.opts["deep"] = cli["deep"]
     if cli["threads"] is not None:
         app.opts["threads"] = cli["threads"]
+    if cli["folder"] is not None:
+        app.opts["include_folder"] = cli["folder"]
     if cli["source"] and cli["dest"]:
         app.focus = app.start_index()
     elif cli["source"]:

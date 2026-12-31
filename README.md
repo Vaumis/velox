@@ -16,40 +16,71 @@ VELOX is a terminal app that copies and verifies **many jobs in parallel** from 
 ## Highlights
 
 - **Multi-job queue** — add as many source → destination jobs as you like; each keeps its own options.
+- **Whole folder or contents only** — the **Folder** option decides whether the source folder itself lands inside Destination (`ON`) or only what is inside it (`OFF`, default).
 - **Truly parallel** — every job runs in its own thread; cancel one job or all of them at any time.
 - **Verified twice** — after copying, the tree is re-scanned (must need zero copies) and, by default, every file is hashed with **SHA-256** on both sides and compared.
 - **Safe by default** — Mirror is **OFF**, so nothing in the destination is ever deleted unless you explicitly enable it.
-- **Live destination preview** — as soon as both paths are valid, a `→` line shows exactly where the files will land.
+- **Live destination preview** — as soon as both paths are valid, a `→` line shows exactly where the files will land, e.g. `Contents of App → D:\Backup` or `Folder App → D:\Backup\App`.
 - **Zero friction** — after adding jobs, press `Enter` on the empty Source field to start everything.
+- **Calm, centered interface** — a focused work column, quiet badges, a guided empty state and a hairline footer; crisp from 64×16 up to ultrawide.
 - **Conflict-safe** — overlapping jobs and file/folder name conflicts in the destination are rejected with clear errors.
 - **Built-in guide** — press `F1` (or `?` outside text fields) anywhere; jobs keep running while you read it.
 - **Single file** — only Python 3.8+ standard library; nothing to install.
 
 ## Preview
 
+Start screen — the Queue panel teaches the three-step flow until the first job arrives:
+
 ```
-  ▌ VELOX   Multi-job backup                                   engine robocopy
-  ────────────────────────────────────────────────────────────────────────────
+ ▌ VELOX  │  Multi-job backup                                       ● robocopy
+ ──────────────────────────────────────────────────────────────────────────────
 
  ╭─ New job ──────────────────────────────────────────────────────────────────╮
- │   Source        E:\Projects\App                                            │
- │   Destination   D:\Backup\App                                              │
- │   →  Folder App → D:\Backup\App                                            │
+ │ ▸ Source          Folder or file path                                      │
+ │   Destination   Target folder path                                         │
  │                                                                            │
- │   Mirror OFF     SHA-256 ON      Threads − 16 +                            │
- │   Start all   ·   1 job                                              Enter │
- ╰────────────────────────────────────────────────────────────────────────────╯
- ╭─ Queue ───────────────────────────────────────────────────────────── 1 job ╮
- │    1  E:\Projects\App → D:\Backup\App                    ADD  SHA   T16    │
+ │   Mirror OFF     SHA-256 ON     Threads −16 +     Folder OFF               │
+ │   Start all   ·   no jobs yet                                              │
  ╰────────────────────────────────────────────────────────────────────────────╯
 
-  Enter start 1 job  ·  Ctrl+V paste a new path  ·  F1 help  ·  Esc quit
+ ╭─ Queue ────────────────────────────────────────────────────────────────────╮
+ │   ◌  No jobs yet — add as many as you like.                                │
+ │     1 Source  →   2 Destination  →   3 Enter to start                      │
+ │    Tab completes  ·  Ctrl+V pastes  ·  SHA-256 deep verify ON              │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ ──────────────────────────────────────────────────────────────────────────────
+  Enter next  ·  Tab complete path  ·  Ctrl+V paste  ·  F1 help  ·  Esc quit
+```
+
+Typing the next job with **Folder ON** — the preview line shows the folder itself being nested, while the queued job keeps its own options:
+
+```
+ ▌ VELOX  │  Multi-job backup                                       ● robocopy
+ ──────────────────────────────────────────────────────────────────────────────
+
+ ╭─ New job ──────────────────────────────────────────────────────────────────╮
+ │ ▸ Source        E:\Vaumis-Media                                            │
+ │   Destination   G:\Archive                                                 │
+ │   →  Folder Vaumis-Media → G:\Archive\Vaumis-Media                         │
+ │                                                                            │
+ │   Mirror OFF     SHA-256 ON     Threads −16 +     Folder ON                │
+ │   Start all   ·   1 job                                             Enter  │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+  ✔  Job #1 added — press Enter on the empty Source to start 1 job.
+
+ ╭─ Queue ───────────────────────────────────────────────────────────── 1 job ╮
+ │    1  E:\Projects\App → D:\Backup                     ADD  FLAT  SHA   T16 │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ ──────────────────────────────────────────────────────────────────────────────
+  Enter next  ·  Tab complete path  ·  Ctrl+V paste  ·  F1 help  ·  Esc quit
 ```
 
 ## Requirements
 
 - **Python 3.8+** on Windows, Linux or macOS
-- A terminal of at least **64 × 16** (larger — 80×24, 100×30, 120×36 — looks best)
+- A terminal of at least **64 × 16** (larger — 80×24, 100×30, 110×34 — looks best)
 - No third-party Python packages
 - **Engines:** Windows uses the built-in **robocopy**; Linux/macOS use **rsync** when installed, otherwise the built-in native engine. Neither is required to install separately.
 
@@ -178,7 +209,7 @@ velox
 ```bash
 py velox.py --version        # Windows
 python3 velox.py --version   # Linux / macOS
-# → VELOX 2.0.0
+# → VELOX 2.1.0
 ```
 
 ## Quick start
@@ -190,31 +221,37 @@ python3 velox.py   # Linux / macOS
 
 1. Type or paste a **Source** (folder or single file) → `Enter`
 2. Type the **Destination** → `Enter` — the job is added to the queue
-3. Repeat for as many jobs as you need; tune options per job before adding
+3. Repeat for as many jobs as you need; tune **Mirror**, **SHA-256**, **Threads** and **Folder** per job before adding
 4. Press **`Enter` on the empty Source** → all queued jobs start at once
 
 Then watch **Overview**, **Jobs**, **Job n** and **Job n activity** live. When everything finishes, the **Batch report** opens: `↑/↓` to inspect a job, `E` open destination, `L` open logs, `R` run the batch again (incremental), `N` new batch, `Q` quit.
 
-## Destination semantics
+## Destination semantics — Folder ON / OFF
 
-The destination is always the **exact target folder**:
+For a **folder source**, the **Folder** option chooses between two clean, predictable layouts:
 
-| Source | Destination | Result |
-|---|---|---|
-| Folder `VELOX` | `E:\Projects` | contents go **directly** into `E:\Projects` (no extra folder level) |
-| Folder `VELOX` | `E:\Projects\VELOX` | the folder itself lands at `E:\Projects\VELOX` |
-| File `report.pdf` | `F:\Docs` (folder) | `F:\Docs\report.pdf` |
-| File `report.pdf` | `F:\Docs\report.pdf` | `F:\Docs\report.pdf` |
+| Folder | Source | Destination | Result |
+|---|---|---|---|
+| **OFF** (default) | `E:\Projects\App` | `D:\Backup` | Destination is the exact target folder and receives **only the contents** of `App`: `D:\Backup\...` (no extra folder level) |
+| **ON** | `E:\Projects\App` | `D:\Backup` | Destination is the parent: the **whole folder itself** is copied inside it → `D:\Backup\App\...` |
+| **ON** | `E:\Projects\App` | `D:\Backup\App` | nests one level deeper, exactly as asked → `D:\Backup\App\App\...` |
+| either | File `report.pdf` | `F:\Docs` (folder) | `F:\Docs\report.pdf` (the Folder option only applies to folder sources) |
+| either | File `report.pdf` | `F:\Docs\report.pdf` | `F:\Docs\report.pdf` |
 
-The live preview tells you which case you are in:
+Turn **Folder** on when you want the folder itself copied/kept as a folder; leave it **off** when you want only what is inside the folder copied into Destination. The live preview line always tells you which layout you will get:
 
 ```
-→ Folder VELOX → E:\Projects\VELOX
-→ Contents of VELOX → E:\Projects   ·   to nest it, add \VELOX to Destination
+→ Contents of App → D:\Backup   ·   Folder ON copies the whole folder     (Folder OFF)
+→ Folder App → D:\Backup\App                                             (Folder ON)
 → File report.pdf → F:\Docs\report.pdf
 ```
 
-Drive roots cannot be sources; a destination equal to / inside the source (or vice versa) is rejected; overlapping jobs are rejected before anything runs.
+How to toggle it:
+- **Before adding a job:** move to the `Folder` option and press `←` / `→` / `Space`, or press `F` from any non-text row.
+- **On a queued job:** focus the row and press `F` (the row badge switches between `FLAT` and `NEST`), or press `Space` / `←` / `→` to toggle Mirror, `D` for SHA-256, `+` / `-` for threads.
+- **From the command line:** `--folder` / `--no-folder`.
+
+Drive roots cannot be sources. With Folder OFF, a destination equal to or inside the source (or a source inside the destination) is rejected; with Folder ON, picking the source itself as the parent is rejected too. Overlapping jobs are rejected before anything runs.
 
 ## Options (per job)
 
@@ -223,6 +260,7 @@ Drive roots cannot be sources; a destination equal to / inside the source (or vi
 | **Mirror** | OFF | Delete files/folders in the destination that are not in the source | Add & update only — nothing in the destination is deleted |
 | **SHA-256** | ON | Hash every file on both sides after copying and compare | Quick verify only (tree re-scan: names, sizes, timestamps) |
 | **Threads** | auto (`min(16, max(4, cores))`, 1–64) | Workers per job | — |
+| **Folder** | OFF | Copy the **whole source folder itself** inside Destination (`Destination\FolderName`) | Copy **only the contents** of the source folder into Destination (no extra folder level) |
 
 Options apply to jobs added next; they can also be changed per row on an already queued job.
 
@@ -256,8 +294,8 @@ Final statuses:
 | `↑` / `↓` | move between Source, Destination, options, Start all and queued jobs |
 | `Tab` / `Shift+Tab` | complete path (in text fields) or move focus |
 | `Enter` | next field · add job on Destination · **start all on empty Source/Destination when jobs are queued** · toggle on options · start on Start all / queued row |
-| `←` / `→` / `Space` | toggle Mirror / SHA-256, adjust Threads (on a queued row: Mirror) |
-| `M` / `D` | toggle Mirror / SHA-256 (outside text fields or on a queued row) |
+| `←` / `→` / `Space` | toggle Mirror / SHA-256 / Folder, adjust Threads (on a queued row: Mirror) |
+| `M` / `D` / `F` | toggle Mirror / SHA-256 / Folder (outside text fields or on a queued row) |
 | `+` / `-` | adjust workers (Threads row or a queued row) |
 | `S` | start the whole queue (outside text fields) |
 | `Del` / `Backspace` / `X` | remove the focused queued job |
@@ -298,6 +336,7 @@ python velox.py [SOURCE DESTINATION] [options]
 | `--mirror` / `--no-mirror` | start with Mirror ON / OFF (default OFF) |
 | `--deep` / `--no-deep` | enable / disable SHA-256 deep verification (default ON) |
 | `--threads N` | workers per job, clamped to 1–64 |
+| `--folder` / `--no-folder` | copy the whole source folder itself inside Destination (ON) or only its contents (OFF, default) |
 | `--guide` | print the full path of the Persian tutorial |
 | `-h`, `--help` | command-line summary |
 | `-V`, `--version` | print version |
@@ -315,6 +354,9 @@ python velox.py "E:\Projects" "D:\Projects" --mirror --threads 32
 # quick backup without SHA-256
 python velox.py "E:\Media" "F:\Backup\Media" --no-deep
 
+# copy the whole folder itself inside F:\Backup -> F:\Backup\Media\...
+python velox.py "E:\Media" "F:\Backup" --folder
+
 # path of the Persian tutorial
 python velox.py --guide
 ```
@@ -327,7 +369,7 @@ python velox.py --guide
 | Linux / macOS | **rsync** (when installed) | fast incremental transfers with standard logs |
 | Linux / macOS (no rsync) | **native** | built-in Python thread-pool engine, zero dependencies |
 
-The active engine is shown in the top-right corner of every screen (`engine robocopy`, `engine rsync`, `engine native`).
+The active engine is shown as a quiet pill in the top-right corner of every screen (`● robocopy`, `● rsync`, `● native`).
 
 ## Logs, history & paths
 
