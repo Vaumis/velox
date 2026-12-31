@@ -50,12 +50,142 @@ VELOX is a terminal app that copies and verifies **many jobs in parallel** from 
 
 - **Python 3.8+** on Windows, Linux or macOS
 - A terminal of at least **64 × 16** (larger — 80×24, 100×30, 120×36 — looks best)
-- No third-party packages
+- No third-party Python packages
+- **Engines:** Windows uses the built-in **robocopy**; Linux/macOS use **rsync** when installed, otherwise the built-in native engine. Neither is required to install separately.
+
+## Install from the terminal
+
+VELOX is a single Python file — there is no package manager, virtual environment or build step. Download it and run it. Pick your platform below.
+
+### Windows (PowerShell)
+
+Install Python once (skip if `py --version` already prints 3.8 or newer):
+
+```powershell
+winget install -e --id Python.Python.3.12
+```
+
+Close and reopen the terminal, then download VELOX and start it:
+
+```powershell
+mkdir "$env:USERPROFILE\velox" -Force
+cd "$env:USERPROFILE\velox"
+curl.exe -L -o velox.py https://raw.githubusercontent.com/Vaumis/velox/main/velox.py
+py velox.py
+```
+
+Want the README and Persian guide too? Clone the repository instead:
+
+```powershell
+git clone https://github.com/Vaumis/velox.git "$env:USERPROFILE\velox"
+cd "$env:USERPROFILE\velox"
+py velox.py
+```
+
+> If `py` is not recognized, use `python velox.py`. You can also install Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH**. For the best rendering use **Windows Terminal**.
+
+To update a one-file download later, run the `curl.exe` line again.
+
+### Linux (bash / zsh)
+
+Install Python plus **curl** (and optionally **git** and **rsync**):
+
+```bash
+# Debian / Ubuntu
+sudo apt update && sudo apt install -y python3 curl git rsync
+
+# Fedora
+sudo dnf install -y python3 curl git rsync
+
+# Arch Linux
+sudo pacman -S --needed python curl git rsync
+```
+
+Download VELOX and run it:
+
+```bash
+mkdir -p ~/velox && cd ~/velox
+curl -L -O https://raw.githubusercontent.com/Vaumis/velox/main/velox.py
+python3 velox.py
+```
+
+Or clone the full repository:
+
+```bash
+git clone https://github.com/Vaumis/velox.git ~/velox
+cd ~/velox
+python3 velox.py
+```
+
+Optional — install it as a normal `velox` command:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$HOME/velox/velox.py" ~/.local/bin/velox
+velox
+```
+
+If the shell cannot find `velox`, add `~/.local/bin` to your PATH:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # or ~/.zshrc
+source ~/.bashrc                                            # or source ~/.zshrc
+```
+
+> `rsync` is optional: without it VELOX automatically uses its built-in native engine. If `curl` is missing, use `wget -O velox.py https://raw.githubusercontent.com/Vaumis/velox/main/velox.py` instead.
+
+### macOS (zsh)
+
+Install Python 3 and (recommended) rsync with [Homebrew](https://brew.sh/):
+
+```bash
+# Only if Homebrew is not installed yet
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+brew install python rsync
+```
+
+Download VELOX and run it:
+
+```bash
+mkdir -p ~/velox && cd ~/velox
+curl -L -O https://raw.githubusercontent.com/Vaumis/velox/main/velox.py
+python3 velox.py
+```
+
+Or clone the full repository:
+
+```bash
+git clone https://github.com/Vaumis/velox.git ~/velox
+cd ~/velox
+python3 velox.py
+```
+
+Optional — install it as a normal `velox` command:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$HOME/velox/velox.py" ~/.local/bin/velox
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+velox
+```
+
+> If Homebrew is not available, macOS's Command Line Tools (`xcode-select --install`) provide `python3`; `rsync` is optional because VELOX falls back to its native engine.
+
+### Check the installation
+
+```bash
+py velox.py --version        # Windows
+python3 velox.py --version   # Linux / macOS
+# → VELOX 2.0.0
+```
 
 ## Quick start
 
 ```bash
-python velox.py
+py velox.py        # Windows
+python3 velox.py   # Linux / macOS
 ```
 
 1. Type or paste a **Source** (folder or single file) → `Enter`

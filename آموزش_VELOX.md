@@ -59,16 +59,135 @@ VELOX یک برنامهٔ ترمینالی (TUI) برای کپی و بکاپ د�
 - ترمینال با ابعاد حداقل **۶۴ × ۱۶** (ابعاد بزرگ‌تر مثل ۸۰×۲۴، ۱۰۰×۳۰ یا ۱۲۰×۳۶ تجربهٔ بهتری می‌دهد)
 - هیچ پکیج جانبی لازم نیست.
 
+### دانلود و نصب از ترمینال
+
+VELOX فقط یک فایل پایتون است؛ «نصب» یعنی دانلود فایل و اجرای آن با پایتون. هیچ نصب‌کننده، محیط مجازی یا مرحلهٔ build لازم نیست. یکی از دو روش «دانلود تک‌فایل» یا «کلون کل مخزن» را انتخاب کنید:
+
+#### ویندوز (PowerShell)
+
+اگر پایتون ندارید، یک‌بار نصبش کنید (اگر `py --version` نسخهٔ ۳.۸ یا بالاتر را نشان می‌دهد، این قدم را رد کنید):
+
+```powershell
+winget install -e --id Python.Python.3.12
+```
+
+پنجرهٔ ترمینال را ببندید و دوباره باز کنید؛ سپس VELOX را دانلود و اجرا کنید:
+
+```powershell
+mkdir "$env:USERPROFILE\velox" -Force
+cd "$env:USERPROFILE\velox"
+curl.exe -L -o velox.py https://raw.githubusercontent.com/Vaumis/velox/main/velox.py
+py velox.py
+```
+
+برای دریافت کل مخزن (کد + README + همین آموزش):
+
+```powershell
+git clone https://github.com/Vaumis/velox.git "$env:USERPROFILE\velox"
+cd "$env:USERPROFILE\velox"
+py velox.py
+```
+
+اگر `py` شناخته نمی‌شود از `python velox.py` استفاده کنید. برای بهترین نمایش از **Windows Terminal** استفاده کنید. برای به‌روزرسانی نسخهٔ تک‌فایل، کافی است خط `curl.exe` را دوباره اجرا کنید.
+
+#### لینوکس (bash / zsh)
+
+پایتون، `curl` و در صورت تمایل `git` و `rsync` را نصب کنید:
+
+```bash
+# Debian / Ubuntu
+sudo apt update && sudo apt install -y python3 curl git rsync
+
+# Fedora
+sudo dnf install -y python3 curl git rsync
+
+# Arch Linux
+sudo pacman -S --needed python curl git rsync
+```
+
+سپس VELOX را دانلود و اجرا کنید:
+
+```bash
+mkdir -p ~/velox && cd ~/velox
+curl -L -O https://raw.githubusercontent.com/Vaumis/velox/main/velox.py
+python3 velox.py
+```
+
+یا کل مخزن را کلون کنید:
+
+```bash
+git clone https://github.com/Vaumis/velox.git ~/velox
+cd ~/velox
+python3 velox.py
+```
+
+**نصب اختیاری به‌عنوان دستور `velox`:**
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$HOME/velox/velox.py" ~/.local/bin/velox
+velox
+```
+
+اگر دستور `velox` پیدا نشد، مسیر `~/.local/bin` را به PATH اضافه کنید:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # یا ~/.zshrc
+source ~/.bashrc                                            # یا source ~/.zshrc
+```
+
+> اگر `curl` ندارید، به‌جای آن از `wget -O velox.py https://raw.githubusercontent.com/Vaumis/velox/main/velox.py` استفاده کنید. `rsync` اختیاری است؛ در نبود آن VELOX خودکار از موتور داخلی Native استفاده می‌کند.
+
+#### macOS (zsh)
+
+با Homebrew پایتون ۳ و (به‌صورت پیشنهادی) `rsync` را نصب کنید:
+
+```bash
+# فقط اگر Homebrew را ندارید
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+brew install python rsync
+```
+
+سپس VELOX را دانلود و اجرا کنید:
+
+```bash
+mkdir -p ~/velox && cd ~/velox
+curl -L -O https://raw.githubusercontent.com/Vaumis/velox/main/velox.py
+python3 velox.py
+```
+
+یا کل مخزن را کلون کنید:
+
+```bash
+git clone https://github.com/Vaumis/velox.git ~/velox
+cd ~/velox
+python3 velox.py
+```
+
+**نصب اختیاری به‌عنوان دستور `velox`:**
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$HOME/velox/velox.py" ~/.local/bin/velox
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+velox
+```
+
+> اگر Homebrew ندارید، ابزار خط فرمان macOS با `xcode-select --install` دستور `python3` را فراهم می‌کند. `rsync` هم اختیاری است و در نبود آن موتور داخلی Native استفاده می‌شود.
+
 ### اجرا
 
 ```bash
-python velox.py
+py velox.py        # ویندوز
+python3 velox.py   # لینوکس / macOS
 ```
 
-اگر نام دستور پایتون در سیستم شما `python3` است:
+اگر نام دستور پایتون در سیستم شما `python` است:
 
 ```bash
-python3 velox.py
+python velox.py
 ```
 
 ### بررسی نسخه و راهنمای خط فرمان
@@ -78,6 +197,8 @@ python velox.py --version     # VELOX 2.0.0
 python velox.py --help        # خلاصهٔ خط فرمان
 python velox.py --guide       # مسیر همین فایل آموزش
 ```
+
+> در ویندوز به‌جای `python` می‌توانید از `py` استفاده کنید.
 
 ### ترمینال پیشنهادی
 
