@@ -1,0 +1,225 @@
+# VELOX
+
+**Fast, exact, verified multi-job backup TUI — one Python file, zero dependencies.**
+
+VELOX is a terminal app that copies and verifies **many jobs in parallel** from many sources to many destinations. Every job has its own progress bar, sent / left size, file count, speed, elapsed time, ETA, current item, activity log and verification report.
+
+![Python](https://img.shields.io/badge/python-3.8%2B-blue)
+![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+> 📘 **آموزش کامل فارسی:** [آموزش_VELOX.md](%D8%A2%D9%85%D9%88%D8%B2%D8%B4_VELOX.md) — یا داخل برنامه کلید `F1` را بزنید.
+
+---
+
+## Highlights
+
+- **Multi-job queue** — add as many source → destination jobs as you like; each keeps its own options.
+- **Truly parallel** — every job runs in its own thread; cancel one job or all of them at any time.
+- **Verified twice** — after copying, the tree is re-scanned (must need zero copies) and, by default, every file is hashed with **SHA-256** on both sides and compared.
+- **Safe by default** — Mirror is **OFF**, so nothing in the destination is ever deleted unless you explicitly enable it.
+- **Live destination preview** — as soon as both paths are valid, a `→` line shows exactly where the files will land.
+- **Zero friction** — after adding jobs, press `Enter` on the empty Source field to start everything.
+- **Conflict-safe** — overlapping jobs and file/folder name conflicts in the destination are rejected with clear errors.
+- **Built-in guide** — press `F1` (or `?` outside text fields) anywhere; jobs keep running while you read it.
+- **Single file** — only Python 3.8+ standard library; nothing to install.
+
+## Preview
+
+```
+  ▌ VELOX   Multi-job backup                                   engine robocopy
+  ────────────────────────────────────────────────────────────────────────────
+
+ ╭─ New job ──────────────────────────────────────────────────────────────────╮
+ │   Source        E:\Projects\App                                            │
+ │   Destination   D:\Backup\App                                              │
+ │   →  Folder App → D:\Backup\App                                            │
+ │                                                                            │
+ │   Mirror OFF     SHA-256 ON      Threads − 16 +                            │
+ │   Start all   ·   1 job                                              Enter │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ ╭─ Queue ───────────────────────────────────────────────────────────── 1 job ╮
+ │    1  E:\Projects\App → D:\Backup\App                    ADD  SHA   T16    │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+  Enter start 1 job  ·  Ctrl+V paste a new path  ·  F1 help  ·  Esc quit
+```
+
+## Requirements
+
+- **Python 3.8+** on Windows, Linux or macOS
+- A terminal of at least **64 × 16** (larger — 80×24, 100×30, 120×36 — looks best)
+- No third-party packages
+
+## Quick start
+
+```bash
+python velox.py
+```
+
+1. Type or paste a **Source** (folder or single file) → `Enter`
+2. Type the **Destination** → `Enter` — the job is added to the queue
+3. Repeat for as many jobs as you need; tune options per job before adding
+4. Press **`Enter` on the empty Source** → all queued jobs start at once
+
+Then watch **Overview**, **Jobs**, **Job n** and **Job n activity** live. When everything finishes, the **Batch report** opens: `↑/↓` to inspect a job, `E` open destination, `L` open logs, `R` run the batch again (incremental), `N` new batch, `Q` quit.
+
+## Destination semantics
+
+The destination is always the **exact target folder**:
+
+| Source | Destination | Result |
+|---|---|---|
+| Folder `VELOX` | `E:\Projects` | contents go **directly** into `E:\Projects` (no extra folder level) |
+| Folder `VELOX` | `E:\Projects\VELOX` | the folder itself lands at `E:\Projects\VELOX` |
+| File `report.pdf` | `F:\Docs` (folder) | `F:\Docs\report.pdf` |
+| File `report.pdf` | `F:\Docs\report.pdf` | `F:\Docs\report.pdf` |
+
+The live preview tells you which case you are in:
+
+```
+→ Folder VELOX → E:\Projects\VELOX
+→ Contents of VELOX → E:\Projects   ·   to nest it, add \VELOX to Destination
+→ File report.pdf → F:\Docs\report.pdf
+```
+
+Drive roots cannot be sources; a destination equal to / inside the source (or vice versa) is rejected; overlapping jobs are rejected before anything runs.
+
+## Options (per job)
+
+| Option | Default | ON | OFF |
+|---|---|---|---|
+| **Mirror** | OFF | Delete files/folders in the destination that are not in the source | Add & update only — nothing in the destination is deleted |
+| **SHA-256** | ON | Hash every file on both sides after copying and compare | Quick verify only (tree re-scan: names, sizes, timestamps) |
+| **Threads** | auto (`min(16, max(4, cores))`, 1–64) | Workers per job | — |
+
+Options apply to jobs added next; they can also be changed per row on an already queued job.
+
+## Verification pipeline
+
+```
+1) Scan  →  2) free-space check  →  3) Copy  →  4) Verify (tree re-scan)  →  5) SHA-256 (when ON)
+```
+
+- **Scan** builds the plan and detects destination name conflicts.
+- **Free-space check** stops the job *before copying* if the destination drive cannot hold the planned bytes.
+- **Verify** re-scans both sides after copying and requires **zero files still needing copy**.
+- **SHA-256** compares the hash of every file on both sides and lists any differing/missing files.
+- A file where the source has a folder (or vice versa) fails with an explicit conflict error — never a false success.
+
+Final statuses:
+
+| Status | Meaning |
+|---|---|
+| **Complete** `✔` | copied, tree verification clean, SHA-256 matched (when enabled) |
+| **Up to date** `≡` | nothing needed copying; existing files were verified |
+| **Failed** `✖` | copy, tree verification or SHA-256 reported a problem — details under *Needs attention* |
+| **Cancelled** `■` | stopped by you before finishing — no verification is claimed |
+
+## Keyboard reference
+
+**Form & queue**
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | move between Source, Destination, options, Start all and queued jobs |
+| `Tab` / `Shift+Tab` | complete path (in text fields) or move focus |
+| `Enter` | next field · add job on Destination · **start all on empty Source/Destination when jobs are queued** · toggle on options · start on Start all / queued row |
+| `←` / `→` / `Space` | toggle Mirror / SHA-256, adjust Threads (on a queued row: Mirror) |
+| `M` / `D` | toggle Mirror / SHA-256 (outside text fields or on a queued row) |
+| `+` / `-` | adjust workers (Threads row or a queued row) |
+| `S` | start the whole queue (outside text fields) |
+| `Del` / `Backspace` / `X` | remove the focused queued job |
+| `Ctrl+V` / `Ctrl+U` | paste clipboard / clear field |
+| `Esc` | clear field · back from a queued row · quit |
+| `F1` / `?` | built-in guide (`?` only outside text fields) |
+
+**Running**
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` or `Tab` / `Shift+Tab`, `Home` / `End` | select a job |
+| `X` / `Delete` | cancel selected job — confirm with `Y` or `Enter` |
+| `Esc` / `Ctrl+C` / `Q` | cancel **all** running jobs — confirm with `Y` or `Enter` |
+| `F1` / `?` | open the guide (jobs keep running) |
+
+**Results**
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` or `Tab` / `Shift+Tab` | select a job |
+| `E` / `L` | open destination folder / logs folder |
+| `R` | rerun the same batch (incremental resume) |
+| `N` | new batch |
+| `Q` / `Esc` | quit |
+| `F1` / `?` | built-in guide |
+
+**Help**: `↑/↓` scroll · `PgUp/PgDn` page · `Home/End` top/bottom · `Esc`, `F1`, `?`, `Q` or `Backspace` close.
+
+## Command line
+
+```bash
+python velox.py [SOURCE DESTINATION] [options]
+```
+
+| Option | Description |
+|---|---|
+| `--mirror` / `--no-mirror` | start with Mirror ON / OFF (default OFF) |
+| `--deep` / `--no-deep` | enable / disable SHA-256 deep verification (default ON) |
+| `--threads N` | workers per job, clamped to 1–64 |
+| `--guide` | print the full path of the Persian tutorial |
+| `-h`, `--help` | command-line summary |
+| `-V`, `--version` | print version |
+
+```bash
+# interactive
+python velox.py
+
+# pre-fill one job and focus "Start all"
+python velox.py "E:\Projects" "D:\Projects"
+
+# mirror with 32 workers
+python velox.py "E:\Projects" "D:\Projects" --mirror --threads 32
+
+# quick backup without SHA-256
+python velox.py "E:\Media" "F:\Backup\Media" --no-deep
+
+# path of the Persian tutorial
+python velox.py --guide
+```
+
+## Engines
+
+| Platform | Engine | Notes |
+|---|---|---|
+| Windows | **robocopy** | multi-threaded `/MT`, long-path safe, Unicode logs |
+| Linux / macOS | **rsync** (when installed) | fast incremental transfers with standard logs |
+| Linux / macOS (no rsync) | **native** | built-in Python thread-pool engine, zero dependencies |
+
+The active engine is shown in the top-right corner of every screen (`engine robocopy`, `engine rsync`, `engine native`).
+
+## Logs, history & paths
+
+| What | Windows | Linux / macOS |
+|---|---|---|
+| Logs | `%LOCALAPPDATA%\Velox\logs\<timestamp>\` | `$XDG_STATE_HOME/velox/logs/` or `~/.local/state/velox/logs/` |
+| History | `%LOCALAPPDATA%\Velox\history.json` | same state folder as logs |
+
+Each job gets its own timestamped log folder. Finished jobs (except cancelled ones) are recorded in `history.json` — up to 12 entries, de-duplicated by source + destination.
+
+## Help & tutorials
+
+- **In-app guide:** press `F1` on any screen, or `?` outside text fields. Scroll with `↑/↓`, `PgUp/PgDn`, `Home/End`; close with `Esc`.
+- **Full Persian tutorial:** [آموزش_VELOX.md](%D8%A2%D9%85%D9%88%D8%B2%D8%B4_VELOX.md) sits next to `velox.py`; `python velox.py --guide` prints its exact path.
+- **Troubleshooting:** see the troubleshooting table in the Persian guide, or the built-in guide's *Logs, history & troubleshooting* section.
+
+## Notes
+
+- VELOX **copies**; it never deletes source files. Run the same batch again (`R`) for a fast incremental resume.
+- Mirror ON deletes extra items in the **destination** only.
+- Windows legacy consoles (`conhost`) may not deliver `F1`; use `?` or run in **Windows Terminal** for the crispest rendering.
+
+## License
+
+[MIT](LICENSE) © 2026 Vaumis
